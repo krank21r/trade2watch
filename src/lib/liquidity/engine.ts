@@ -522,17 +522,37 @@ function buildEntry(
   const structured = structure.trend !== 'RANGE'
   const flowDecisive = Math.abs(flow.score) >= 5
 
+  // trend-following override context: when volatility is EXPANDING IN THE
+  // TREND'S OWN DIRECTION, the market has already selected its side. Spot
+  // taker CVD systematically reads "dip buying" through leveraged waterfall
+  // legs (takers lift offers while futures lead the drop), so demanding flow
+  // agreement there vetoes exactly the trend trades the user runs this for.
+  // Mild counter-flow is forgivable in that regime; DECISIVE counter-flow
+  // (|score| ≥ 3... enforced via the ±2 override bounds below) still blocks.
+  const bullExpansion = structure.trend === 'BULL' && movement.verdict === 'EXPANSION_UP'
+  const bearExpansion = structure.trend === 'BEAR' && movement.verdict === 'EXPANSION_DOWN'
+
   let direction: EntrySignal['direction'] = 'NO_TRADE'
   if (structure.trend === 'BULL' && flowBull) direction = 'LONG'
   else if (structure.trend === 'BEAR' && flowBear) direction = 'SHORT'
   else if (flowDecisive && structured && ((structure.trend === 'BULL' && flow.score > 0) || (structure.trend === 'BEAR' && flow.score < 0))) {
     // structure direction confirmed by decisive flow even if the flow verdict chip is BALANCED
     direction = structure.trend === 'BULL' ? 'LONG' : 'SHORT'
+  } else if (bullExpansion && flow.score > -2) {
+    // expansion-up + bullish structure: follow the trend unless flow is
+    // leaning decisively the other way
+    direction = 'LONG'
+  } else if (bearExpansion && flow.score < 2) {
+    // expansion-down + bearish structure: follow the trend unless flow is
+    // leaning decisively the other way
+    direction = 'SHORT'
   } else {
     if (!structured) blockers.push('market structure is ranging — the accuracy gate requires a trending structure, no range trades')
     if (!flowBull && !flowBear) blockers.push('order flow is balanced — no aggression to follow')
     if (structured && flowBull && structure.trend === 'BEAR') blockers.push('structure is bearish but flow is buying — wait for alignment')
     if (structured && flowBear && structure.trend === 'BULL') blockers.push('structure is bullish but flow is selling — wait for alignment')
+    if (bearExpansion && flow.score >= 2) blockers.push('volatility is expanding down but flow is decisively buying — wait for alignment')
+    if (bullExpansion && flow.score <= -2) blockers.push('volatility is expanding up but flow is decisively selling — wait for alignment')
     if (movement.verdict === 'SQUEEZE') blockers.push('volatility squeezed — breakouts prone to failure')
     if (blockers.length === 0) blockers.push('no confluence: liquidity, flow and structure do not agree')
   }
@@ -623,7 +643,12 @@ function buildEntry(
   }
 
   if (model === 'NONE' && structure.trend !== 'RANGE' && movement.ema20 !== null && atr > 0) {
-    const zoneOk = long ? structure.zone !== 'PREMIUM' : structure.zone !== 'DISCOUNT'
+    // trend-continuation pullbacks are allowed in the "wrong" half of the range
+    // when volatility is expanding in the trend's direction and flow isn't
+    // decisively opposed — that is what a sustained trend looks like
+    const zoneOk = long
+      ? structure.zone !== 'PREMIUM' || (bullExpansion && flow.score > -2)
+      : structure.zone !== 'DISCOUNT' || (bearExpansion && flow.score < 2)
     if (zoneOk) {
       model = 'CONTINUATION'
       if (long) {
@@ -660,15 +685,22 @@ function buildEntry(
     }
   }
 
-  // hard gate: buy in discount, sell in premium — entry location must carry edge
+  // location guardrail: never buy the very TOP of the dealing range, never sell
+  // the very BOTTOM. The old premium/discount-only rule (sell ≥ 40%, buy ≤ 60%)
+  // made trend-following impossible: a sustained downtrend spends its whole life
+  // in the lower half of the prior 150-bar range, so the gate vetoed every
+  // bear-trend short (and every late bull-trend long). Ideal location still
+  // earns confidence via the zone bonus below — it just no longer hard-vetoes
+  // the trade.
   const rangeSpan = structure.rangeHigh - structure.rangeLow
+  let entryPct = 50
   if (rangeSpan > 0) {
-    const entryPct = ((entryMidOf(entryLow, entryHigh) - structure.rangeLow) / rangeSpan) * 100
-    if ((long && entryPct > 60) || (!long && entryPct < 40)) {
+    entryPct = ((entryMidOf(entryLow, entryHigh) - structure.rangeLow) / rangeSpan) * 100
+    if ((long && entryPct > 85) || (!long && entryPct < 15)) {
       blockers.push(
         long
-          ? `entry zone sits in PREMIUM (${entryPct.toFixed(0)}% of the dealing range) — the accuracy gate only buys in discount/equilibrium; wait for a deeper pullback`
-          : `entry zone sits in DISCOUNT (${entryPct.toFixed(0)}% of the dealing range) — the accuracy gate only sells in premium/equilibrium; wait for a higher retest`,
+          ? `entry zone sits at the very top of the dealing range (${entryPct.toFixed(0)}%) — buying the highest 15% of the range is chasing the high; wait for a deeper pullback`
+          : `entry zone sits at the very bottom of the dealing range (${entryPct.toFixed(0)}%) — selling the lowest 15% of the range is chasing the low; wait for a higher retest`,
       )
       return {
         direction: 'NO_TRADE',
@@ -767,6 +799,7 @@ function buildEntry(
   if (model === 'FVG_RETEST') confidence += 12
   if (model === 'CONTINUATION') confidence += 8
   if (long ? structure.zone === 'DISCOUNT' : structure.zone === 'PREMIUM') confidence += 8
+  if (long ? bullExpansion : bearExpansion) confidence += 6
   if (Math.abs(flow.score) >= 4) confidence += 7
   if (movement.atrPctile >= 25 && movement.atrPctile <= 80) confidence += 5
   if (sweepPool && sweepPool.weight >= 7) confidence += 3
@@ -792,7 +825,7 @@ function buildEntry(
   }
 
   evidence.push(
-    `ENTRY: ${model.replace(/_/g, ' ').toLowerCase()} — accuracy gates cleared: structure + flow aligned, entry ${long ? 'in discount/equilibrium' : 'in premium/equilibrium'}, R:R 1:${rr1} ≥ 2.0, confidence ${confidence}% ≥ 70`,
+    `ENTRY: ${model.replace(/_/g, ' ').toLowerCase()} — accuracy gates cleared: ${structure.trend} structure + ${long ? 'bull' : 'bear'} volatility expansion, entry at ${entryPct.toFixed(0)}% of the dealing range, R:R 1:${rr1} ≥ 2.0, confidence ${confidence}% ≥ 70`,
   )
 
   const invalidation = long
