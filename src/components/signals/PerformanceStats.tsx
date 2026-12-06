@@ -122,7 +122,7 @@ export function PerformanceStats() {
       {stats && t && (
         <>
           {/* headline */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+          <div className="grid grid-cols-2 gap-2.5 mb-4">
             <div className="rounded-xl border border-tv-line bg-tv-panel2/60 px-3 py-2.5">
               <p className="text-[10.5px] uppercase tracking-wide text-tv-muted2">Win rate</p>
               <p className="text-xl font-bold tabular-nums" style={{ color: rateColor(t.winRate) }}>
@@ -156,8 +156,8 @@ export function PerformanceStats() {
             </div>
           </div>
 
-          {/* breakdowns */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-x-5 gap-y-1">
+          {/* breakdowns — stacked: the panel lives in a narrow column */}
+          <div className="grid grid-cols-1 gap-y-3">
             <div>
               <p className="text-[10.5px] font-semibold uppercase tracking-wide text-tv-muted2 mb-0.5">By symbol</p>
               {stats.bySymbol.map((g) => (
