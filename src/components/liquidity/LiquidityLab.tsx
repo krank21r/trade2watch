@@ -31,6 +31,8 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react'
+import { PINNED_SYMBOLS } from '@/lib/liquidity/symbols'
+import { clamp, fmtPct, fmtPx, fmtUsd, signed } from '@/lib/liquidity/fmt'
 import type {
   DepthCluster,
   EntrySignal,
@@ -45,7 +47,6 @@ import type {
 
 // ─── constants ───────────────────────────────────────────────────────────────
 
-const PINNED_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'LINK'] as const
 /** single-timeframe policy — one timeframe, one signal. Locked, not user-selectable. */
 const TF: LiqTimeframe = '4h'
 const REFRESH_MS = 60_000
@@ -58,40 +59,6 @@ const SCROLL_CLS =
 
 /** GET /api/liquidity/analyze — full report on success, `{ ok: false, error }` on failure */
 type AnalyzeResponse = LiquidityReport | { ok: false; error: string }
-
-// ─── number formatting helpers ───────────────────────────────────────────────
-
-/** prices — 2dp with thousands separators ≥1000, 4 significant digits below 1 */
-const fmtPx = (v: number): string => {
-  if (!Number.isFinite(v)) return '—'
-  const a = Math.abs(v)
-  if (a >= 1000) return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  if (a >= 1) return v.toFixed(2)
-  return String(parseFloat(v.toPrecision(4)))
-}
-
-/** USD notionals — $x.xxB / $x.xxM / $x.xK */
-const fmtUsd = (v: number): string => {
-  if (!Number.isFinite(v)) return '—'
-  const a = Math.abs(v)
-  const core =
-    a >= 1e9
-      ? `$${(a / 1e9).toFixed(2)}B`
-      : a >= 1e6
-        ? `$${(a / 1e6).toFixed(2)}M`
-        : a >= 1e3
-          ? `$${(a / 1e3).toFixed(1)}K`
-          : `$${a.toFixed(0)}`
-  return v < 0 ? `-${core}` : core
-}
-
-/** signed percent, 1dp */
-const fmtPct = (v: number): string => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '—')
-
-/** signed number, n dp */
-const signed = (v: number, dp = 1): string => `${v > 0 ? '+' : ''}${v.toFixed(dp)}`
-
-const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)
 
 // ─── shared atoms (TraderDesk className vocabulary) ──────────────────────────
 
@@ -169,7 +136,7 @@ function StageCard({
   )
 }
 
-export default function LiquidityLab() {
+export default function LiquidityLab({ initialSymbol }: { initialSymbol?: string }) {
   const [symbol, setSymbol] = useState('BTC')
   const [custom, setCustom] = useState('')
   const [customErr, setCustomErr] = useState<string | null>(null)
@@ -223,6 +190,15 @@ export default function LiquidityLab() {
       }
     }
   }, [])
+
+  // focus handoff from the Live Signals board — select the requested symbol
+  // and run it immediately so the full 5-stage report is waiting for the user
+  useEffect(() => {
+    if (initialSymbol && SYMBOL_RE.test(initialSymbol)) {
+      setSymbol(initialSymbol)
+      void run(initialSymbol)
+    }
+  }, [initialSymbol, run])
 
   // switching symbol after a report exists re-reads immediately — the pills
   // and the report should never disagree; before the first run nothing fires

@@ -1,23 +1,32 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bell, TrendingUp } from 'lucide-react'
 import { SignalDashboard } from '@/components/signals/SignalDashboard'
+import LiveSignals from '@/components/liquidity/LiveSignals'
 import LiquidityLab from '@/components/liquidity/LiquidityLab'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { UserMenu } from '@/components/user-menu'
 import { useSignalNotifier } from '@/hooks/use-signal-notifier'
 
-type Tab = 'signals' | 'liquidity'
+type Tab = 'signals' | 'live' | 'liquidity'
 
 const TABS: Array<{ key: Tab; label: string; short: string }> = [
   { key: 'signals', label: 'AI Signals', short: 'Signals' },
+  { key: 'live', label: 'Live Signals', short: 'Live' },
   { key: 'liquidity', label: 'Liquidity Lab', short: 'Liquidity' },
 ]
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>('signals')
+  // focus handoff Live Signals → Liquidity Lab: the symbol a "Liquidity Lab"
+  // link on the board was clicked with; the Lab selects + runs it on mount
+  const [labFocus, setLabFocus] = useState<string | null>(null)
+  const openInLab = useCallback((sym: string) => {
+    setLabFocus(sym)
+    setTab('liquidity')
+  }, [])
   // app-wide signal watcher — new desk results toast + desktop-notify on ANY
   // tab and feed the header bell badge; the dashboard handles its own toasts
   // while the AI Signals tab is open (the watcher stays quiet there)
@@ -133,7 +142,13 @@ export default function Home() {
             transition={{ duration: 0.2, ease: 'easeOut' }}
             className="absolute inset-0 overflow-y-auto"
           >
-            {tab === 'signals' ? <SignalDashboard /> : <LiquidityLab />}
+            {tab === 'signals' ? (
+              <SignalDashboard />
+            ) : tab === 'live' ? (
+              <LiveSignals onSelectSymbol={openInLab} />
+            ) : (
+              <LiquidityLab initialSymbol={labFocus ?? undefined} />
+            )}
           </motion.div>
         </AnimatePresence>
       </main>

@@ -57,11 +57,47 @@ const BASE_COLUMNS_SQLITE = `
 
 const BASE_COLUMNS_PG = BASE_COLUMNS_SQLITE.replace(/DATETIME/g, 'TIMESTAMP(3)').replace(/REAL/g, 'DOUBLE PRECISION')
 
+// Liquidity Lab → Live Signals board: latest persisted read per symbol+timeframe
+const LIQ_COLUMNS_SQLITE = `
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "symbol" TEXT NOT NULL,
+    "timeframe" TEXT NOT NULL DEFAULT '4h',
+    "displayName" TEXT,
+    "spot" REAL,
+    "change24hPct" REAL,
+    "direction" TEXT NOT NULL,
+    "model" TEXT,
+    "confidence" INTEGER,
+    "entryLow" REAL,
+    "entryHigh" REAL,
+    "stop" REAL,
+    "target1" REAL,
+    "target2" REAL,
+    "riskReward" TEXT,
+    "trigger" TEXT,
+    "invalidation" TEXT,
+    "evidence" TEXT,
+    "blockers" TEXT,
+    "structureTrend" TEXT,
+    "movementVerdict" TEXT,
+    "flowScore" REAL,
+    "asOf" DATETIME,
+    "since" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "runCount" INTEGER NOT NULL DEFAULT 1,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+`
+
+const LIQ_COLUMNS_PG = LIQ_COLUMNS_SQLITE.replace(/DATETIME/g, 'TIMESTAMP(3)').replace(/REAL/g, 'DOUBLE PRECISION')
+
 function ddlFor(url: string): string[] {
   const isPg = url.startsWith('postgres')
   const createTable = isPg
     ? `CREATE TABLE IF NOT EXISTS "SignalRun" (${BASE_COLUMNS_PG})`
     : `CREATE TABLE IF NOT EXISTS "SignalRun" (${BASE_COLUMNS_SQLITE})`
+  const liqCreate = isPg
+    ? `CREATE TABLE IF NOT EXISTS "LiquiditySignal" (${LIQ_COLUMNS_PG})`
+    : `CREATE TABLE IF NOT EXISTS "LiquiditySignal" (${LIQ_COLUMNS_SQLITE})`
   // columns added in later releases — keep pre-existing databases working
   // (SQLite has no ADD COLUMN IF NOT EXISTS; duplicates are caught + ignored)
   const addedColumns = [
@@ -84,6 +120,9 @@ function ddlFor(url: string): string[] {
   return [
     createTable,
     ...addedColumns,
+    liqCreate,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "LiquiditySignal_symbol_timeframe_key" ON "LiquiditySignal"("symbol", "timeframe")`,
+    `CREATE INDEX IF NOT EXISTS "LiquiditySignal_updatedAt_idx" ON "LiquiditySignal"("updatedAt")`,
     `CREATE INDEX IF NOT EXISTS "SignalRun_symbol_createdAt_idx" ON "SignalRun"("symbol", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "SignalRun_status_idx" ON "SignalRun"("status")`,
     `CREATE INDEX IF NOT EXISTS "SignalRun_createdAt_idx" ON "SignalRun"("createdAt")`,

@@ -170,3 +170,52 @@ export interface LiquidityReport {
   structure: StructureStage
   entry: EntrySignal
 }
+
+// ─── live signals board — persisted latest Liquidity Lab read per symbol ─────
+
+/**
+ * One row of the Live Signals board: the Lab's latest analysis for a symbol,
+ * upserted server-side on EVERY analysis run (manual press, the Lab's 60s
+ * auto-refresh, the board's watchlist scan) and served by
+ * GET /api/liquidity/signals. Re-runs of an unchanged setup keep `since`
+ * (when this exact direction+levels combo first appeared) and bump `runCount`.
+ */
+export interface LiveSignalRow {
+  symbol: string
+  displayName: string | null
+  timeframe: string
+  direction: 'LONG' | 'SHORT' | 'NO_TRADE'
+  model: string | null
+  confidence: number | null
+  spot: number | null
+  change24hPct: number | null
+  entryLow: number | null
+  entryHigh: number | null
+  stop: number | null
+  target1: number | null
+  target2: number | null
+  riskReward: string | null
+  trigger: string | null
+  invalidation: string | null
+  /** the evidence chain: liquidity → flow → movement → structure */
+  evidence: string[]
+  /** why NO_TRADE (empty when tradeable) */
+  blockers: string[]
+  structureTrend: string | null
+  movementVerdict: string | null
+  flowScore: number | null
+  /** market-data as-of stamp of the producing report */
+  asOf: string | null
+  /** first appearance of this exact setup */
+  since: string
+  /** last analysis run for this symbol */
+  updatedAt: string
+  /** how many runs have reproduced this exact setup */
+  runCount: number
+}
+
+export interface LiveSignalsResponse {
+  ok: true
+  generatedAt: string
+  signals: LiveSignalRow[]
+}

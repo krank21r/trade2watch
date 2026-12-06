@@ -7,11 +7,15 @@
  * policy — one timeframe, one signal; any tf query param is ignored).
  * Reports are cached in memory for 45s so the UI's 60s auto-refresh and
  * quick pill-switching stay polite to the vendors.
+ * Every fresh computation also upserts the entry signal into the
+ * LiquiditySignal store (src/lib/liquidity/store.ts) — the Live Signals
+ * board (GET /api/liquidity/signals) serves those rows.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import { SESSION_COOKIE, verifyToken } from '@/lib/auth'
 import { buildLiquidityReport, LiquidityError } from '@/lib/liquidity/engine'
+import { persistSignal } from '@/lib/liquidity/store'
 import type { LiquidityReport, LiqTimeframe } from '@/lib/liquidity/types'
 
 export const dynamic = 'force-dynamic'
@@ -52,6 +56,8 @@ export async function GET(req: NextRequest) {
     if (reportCache.size > 120) {
       for (const [k, v] of reportCache) if (Date.now() - v.at > CACHE_TTL) reportCache.delete(k)
     }
+    // Live Signals board — best-effort upsert (logs, never throws)
+    await persistSignal(report)
     return NextResponse.json(report, { headers: { 'X-Cache': 'miss' } })
   } catch (e) {
     if (e instanceof LiquidityError) {

@@ -100,3 +100,52 @@ model UserPrefStore {
   data      String // JSON prefs document
   updatedAt Float // ms epoch — last writer wins across devices
 }
+
+// ─── Liquidity Lab → Live Signals board ──────────────────────────────────────
+// Every completed Lab analysis (manual press, 60s auto-refresh, watchlist
+// scan) upserts ONE row per symbol+timeframe: the accuracy-gated entry plus a
+// compact pipeline snapshot. The Live Signals board reads this table —
+// tradeable setups first, standing-aside symbols below. Re-runs of an
+// unchanged setup keep `since` (first appearance) and bump `runCount`; a
+// changed setup resets `since`, so the board shows how long each signal stood.
+
+model LiquiditySignal {
+  id           String   @id @default(cuid())
+  symbol       String // BTC, ETH, DOGE — USDT base symbol
+  timeframe    String   @default("4h") // single-timeframe policy — always 4h today
+  displayName  String?
+
+  // market snapshot at run time
+  spot         Float?
+  change24hPct Float?
+
+  // the accuracy-gated entry
+  direction    String // LONG | SHORT | NO_TRADE
+  model        String? // LIQUIDITY_SWEEP | FVG_RETEST | CONTINUATION | NONE
+  confidence   Int?
+  entryLow     Float?
+  entryHigh    Float?
+  stop         Float?
+  target1      Float?
+  target2      Float?
+  riskReward   String?
+  trigger      String?
+  invalidation String?
+  evidence     String? // JSON string[] — the LIQ → flow → movement → structure chain
+  blockers     String? // JSON string[] — why NO_TRADE
+
+  // pipeline context snapshot
+  structureTrend  String? // BULL | BEAR | RANGE
+  movementVerdict String? // EXPANSION_UP | EXPANSION_DOWN | GRIND_UP | GRIND_DOWN | SQUEEZE
+  flowScore       Float? // -10..10
+  asOf            DateTime? // market-data as-of stamp of the report
+
+  // signal age accounting
+  since     DateTime  @default(now()) // first appearance of this exact setup
+  runCount  Int       @default(1) // runs reproducing this exact setup
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([symbol, timeframe])
+  @@index([updatedAt])
+}
