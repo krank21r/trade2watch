@@ -145,7 +145,7 @@ export function PerformanceStats() {
             <div className="rounded-xl border border-tv-line bg-tv-panel2/60 px-3 py-2.5">
               <p className="text-[10.5px] uppercase tracking-wide text-tv-muted2">Avg win</p>
               <p className="text-xl font-bold tabular-nums text-tv-ink">{rLabel(t.avgWinR)}</p>
-              <p className="text-[10.5px] text-tv-muted">at T1 · losses −1R</p>
+              <p className="text-[10.5px] text-tv-muted">blended managed R · stop −1R</p>
             </div>
             <div className="rounded-xl border border-tv-line bg-tv-panel2/60 px-3 py-2.5">
               <p className="text-[10.5px] uppercase tracking-wide text-tv-muted2">Sample</p>
@@ -186,8 +186,10 @@ export function PerformanceStats() {
           </div>
 
           <p className="mt-3 text-[10.5px] leading-relaxed text-tv-muted2">
-            Outcomes tracked from 4H candle paths since the signal (first touch of T1 vs stop; same-candle ambiguity counts as a
-            stop; unfilled entry zones never count as wins). Plan-level R, not fills — no fees or slippage.
+            Positions are tracked from the real 4H candle path: TP1 hit banks half and moves the stop to entry (safe); the
+            trade then exits at T2, at breakeven, or at the original stop. R is blended (half at T1 + half at exit); losses
+            −1R; same-candle ambiguity always counts worst-case; unfilled entry zones never count as wins. Reversal closes
+            (opposite signal) exit at market.
             {t.pathShare !== null && ` ${Math.round((t.pathShare ?? 0) * 100)}% of resolved outcomes are path-tracked.`}{' '}
             {t.standAsideRate !== null && `Desk stood aside on ${Math.round((t.standAsideRate ?? 0) * 100)}% of runs.`}
             {t.entryFillRate !== null && ` Entry zone was reached on ${Math.round((t.entryFillRate ?? 0) * 100)}% of tracked plans.`}

@@ -44,12 +44,26 @@ model SignalRun {
   artifacts Json?
 
   // outcome tracking — path-based (candle first-touch) since 2026-12
-  outcome          String?   // OPEN | TARGET1_HIT | TARGET2_HIT | STOP_HIT | EXPIRED | INVALIDATED
+  outcome          String?   // OPEN | TARGET2_HIT | STOP_HIT | BREAKEVEN_EXIT | REVERSAL_EXIT | EXPIRED | (legacy TARGET1_HIT)
   outcomeCheckedAt DateTime?
   outcomePrice     Float?    // touched level (terminal) or last seen price (OPEN)
   outcomeAt        DateTime? // candle time of the first T1/stop touch
   entryFilled      Boolean?  // did price trade into the entry zone after the signal?
   outcomeSource    String?   // 'path' (candle first-touch) | 'spot' (legacy current-price mark)
+
+  // position lifecycle — ONE live position per symbol. The desk tracks it
+  // candle-by-candle: T1 hit moves the stop to breakeven ("safe"), a stop-out
+  // / breakeven exit / T2 closes it — and only then is a fresh signal allowed.
+  lifecycle   String?   // UNFILLED | ACTIVE | TP1_LOCKED | CLOSED (null = informational row)
+  stopCurrent Float?    // effective stop right now (original stop until T1, entry mid after)
+  t1HitAt     DateTime? // when TP1 was first touched (half banked, stop moved to safe)
+  t2HitAt     DateTime? // when TP2 was first touched
+  closedAt    DateTime?
+  closeReason String?   // STOP_LOSS | BREAKEVEN | TARGET2 | REVERSAL | UNFILLED_EXPIRED | EXPIRED
+  exitPrice   Float?
+  rMultiple   Float?    // blended realized R (half at T1 + half at the exit)
+  infoOnly    Boolean   @default(false) // analysis recorded for the record, live position kept
+  advisory    String?   // position-management instruction shown to the trader
 
   createdAt   DateTime  @default(now())
   completedAt DateTime?

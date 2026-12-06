@@ -69,6 +69,17 @@ function ddlFor(url: string): string[] {
     `ALTER TABLE "SignalRun" ADD COLUMN "outcomeAt" ${isPg ? 'TIMESTAMP(3)' : 'DATETIME'}`,
     `ALTER TABLE "SignalRun" ADD COLUMN "entryFilled" BOOLEAN`,
     `ALTER TABLE "SignalRun" ADD COLUMN "outcomeSource" TEXT`,
+    // position-lifecycle columns (one live position per symbol)
+    `ALTER TABLE "SignalRun" ADD COLUMN "lifecycle" TEXT`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "stopCurrent" ${isPg ? 'DOUBLE PRECISION' : 'REAL'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "t1HitAt" ${isPg ? 'TIMESTAMP(3)' : 'DATETIME'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "t2HitAt" ${isPg ? 'TIMESTAMP(3)' : 'DATETIME'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "closedAt" ${isPg ? 'TIMESTAMP(3)' : 'DATETIME'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "closeReason" TEXT`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "exitPrice" ${isPg ? 'DOUBLE PRECISION' : 'REAL'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "rMultiple" ${isPg ? 'DOUBLE PRECISION' : 'REAL'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "infoOnly" BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "advisory" TEXT`,
   ]
   return [
     createTable,

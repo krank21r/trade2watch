@@ -28,6 +28,41 @@ export function SignalCard({ run }: { run: SignalRunDetail }) {
   const isShort = dir === 'SHORT'
   const cur = 'USD'
 
+  // position lifecycle — the managed state of this signal (one live position
+  // per symbol: T1 hit banks half + moves the stop to entry, stop/T2/BE closes)
+  const locked = run.lifecycle === 'TP1_LOCKED'
+  const closed = run.lifecycle === 'CLOSED' || !!run.closeReason
+  const stateLabel = closed
+    ? run.closeReason === 'STOP_LOSS'
+      ? 'STOPPED OUT'
+      : run.closeReason === 'BREAKEVEN'
+        ? 'CLOSED AT BREAKEVEN'
+        : run.closeReason === 'TARGET2'
+          ? 'CLOSED AT T2 — FULL TARGET'
+          : run.closeReason === 'REVERSAL'
+            ? 'CLOSED ON REVERSAL'
+            : 'CLOSED (EXPIRED)'
+    : locked
+      ? 'TP1 SECURED — SL MOVED TO SAFE'
+      : run.lifecycle === 'UNFILLED'
+        ? 'WAITING FOR ENTRY FILL'
+        : run.lifecycle === 'ACTIVE'
+          ? 'POSITION LIVE'
+          : null
+  const stateColor = !stateLabel
+    ? null
+    : closed
+      ? run.closeReason === 'STOP_LOSS'
+        ? 'var(--bear)'
+        : run.closeReason === 'TARGET2'
+          ? 'var(--bull)'
+          : 'var(--warn)'
+      : locked || run.lifecycle === 'ACTIVE'
+        ? isLong
+          ? 'var(--bull)'
+          : 'var(--bear)'
+        : 'var(--warn)'
+
   const badgeCls = isLong
     ? 'bg-bull/15 text-bull border-bull/40'
     : isShort
@@ -107,14 +142,71 @@ export function SignalCard({ run }: { run: SignalRunDetail }) {
         </div>
       </div>
 
+      {/* position-management advisory (align / reversal / stand-aside) */}
+      {run.advisory && (
+        <div className="px-4 sm:px-5 pt-4">
+          <div
+            role="status"
+            className="rounded-xl px-4 py-3 text-[13px] leading-relaxed font-medium border"
+            style={{
+              background: run.advisory.startsWith('REVERSAL') ? 'var(--warn-soft)' : 'var(--info-soft)',
+              borderColor: run.advisory.startsWith('REVERSAL') ? 'var(--warn-line)' : 'var(--info-line)',
+              color: run.advisory.startsWith('REVERSAL') ? 'var(--warn)' : 'var(--info)',
+            }}
+          >
+            {run.advisory}
+          </div>
+        </div>
+      )}
+
+      {/* lifecycle strip — where the managed position stands right now */}
+      {stateLabel && dir !== 'NEUTRAL' && (
+        <div className="px-4 sm:px-5 pt-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap rounded-xl border border-tv-line bg-tv-panel2/60 px-3.5 py-2.5">
+            <span
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold"
+              style={{ color: stateColor ?? 'var(--tv-muted)', background: 'var(--tv-panel)', border: `1px solid ${stateColor ?? 'var(--tv-line)'}55` }}
+            >
+              {stateLabel}
+            </span>
+            {closed && run.exitPrice !== null && run.exitPrice !== undefined && (
+              <span className="text-[12px] tabular-nums text-tv-muted">
+                exit <b className="text-tv-ink">{fmtPrice(run.exitPrice, cur)}</b>
+                {run.rMultiple !== null && run.rMultiple !== undefined && (
+                  <> · <b style={{ color: run.rMultiple > 0 ? 'var(--bull)' : run.rMultiple < 0 ? 'var(--bear)' : 'var(--tv-muted)' }}>{run.rMultiple > 0 ? '+' : ''}{run.rMultiple.toFixed(2)}R</b> blended</>
+                )}
+              </span>
+            )}
+            {locked && (
+              <span className="text-[11.5px] text-warn font-medium">half banked at TP1 · stop lives at entry</span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* plan rows */}
       <div className="px-4 sm:px-5 py-4">
         {dir !== 'NEUTRAL' && run.entryLow !== null ? (
           <>
             <Row k="Strategy" v={run.planNote ?? ''} noteCls />
             <Row k="Entry (limit zone)" v={`${fmtPrice(run.entryLow, cur)} – ${fmtPrice(run.entryHigh, cur)}`} cls="text-warn text-[15px] font-bold" />
-            <Row k="Stop" v={fmtPrice(run.stop, cur)} cls="text-bear" />
-            <Row k="Target 1 (half)" v={fmtPrice(run.target1, cur)} cls="text-info" />
+            {locked && run.stopCurrent !== null && run.stopCurrent !== undefined ? (
+              <>
+                <Row
+                  k="Stop (original)"
+                  v={`${fmtPrice(run.stop, cur)} → moved to safe`}
+                  cls="text-tv-muted line-through decoration-tv-muted2/60"
+                />
+                <Row k="Stop (current)" v={`${fmtPrice(run.stopCurrent, cur)} · entry (breakeven)`} cls="text-warn font-bold" />
+              </>
+            ) : (
+              <Row k="Stop" v={fmtPrice(run.stop, cur)} cls="text-bear" />
+            )}
+            <Row
+              k="Target 1 (half)"
+              v={locked ? `${fmtPrice(run.target1, cur)} ✓ hit — half banked` : fmtPrice(run.target1, cur)}
+              cls={locked ? 'text-bull font-bold' : 'text-info'}
+            />
             <Row k="Target 2 (trail)" v={fmtPrice(run.target2, cur)} cls="text-info" />
             {run.runner !== null && <Row k="Runner" v={fmtPrice(run.runner, cur)} cls="text-info" />}
             <Row k="Risk : Reward" v={run.riskReward ?? '—'} cls="text-bull" />

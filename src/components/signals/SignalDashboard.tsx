@@ -23,12 +23,16 @@ const QUICK_PICKS: Array<{ symbol: string; market: 'crypto' | 'stock'; label: st
 
 function outcomeChip(outcome?: string | null): { label: string; color: string } {
   switch (outcome) {
-    case 'TARGET1_HIT':
-      return { label: 'T1 hit', color: 'var(--bull)' }
     case 'TARGET2_HIT':
       return { label: 'T2 hit', color: 'var(--bull)' }
+    case 'TARGET1_HIT':
+      return { label: 'T1 hit', color: 'var(--bull)' } // legacy single-shot grading
     case 'STOP_HIT':
       return { label: 'Stopped', color: 'var(--bear)' }
+    case 'BREAKEVEN_EXIT':
+      return { label: 'Breakeven', color: 'var(--warn)' }
+    case 'REVERSAL_EXIT':
+      return { label: 'Reversed', color: 'var(--warn)' }
     case 'EXPIRED':
       return { label: 'Expired', color: 'var(--tv-muted2)' }
     case 'INVALIDATED':
@@ -36,6 +40,25 @@ function outcomeChip(outcome?: string | null): { label: string; color: string } 
     default:
       return { label: 'Open', color: 'var(--tv-muted)' }
   }
+}
+
+const CLOSE_LABELS: Record<string, { label: string; color: string }> = {
+  STOP_LOSS: { label: 'Stopped', color: 'var(--bear)' },
+  BREAKEVEN: { label: 'BE exit', color: 'var(--warn)' },
+  TARGET2: { label: 'T2 hit', color: 'var(--bull)' },
+  REVERSAL: { label: 'Reversed', color: 'var(--warn)' },
+  UNFILLED_EXPIRED: { label: 'Expired', color: 'var(--tv-muted2)' },
+  EXPIRED: { label: 'Expired', color: 'var(--tv-muted2)' },
+}
+
+/** Lifecycle-aware chip for a history row — position state beats raw outcome. */
+function positionChip(h: SignalRunRow): { label: string; color: string } {
+  if (h.infoOnly) return { label: 'Info only', color: 'var(--tv-muted2)' }
+  if (h.closeReason) return CLOSE_LABELS[h.closeReason] ?? outcomeChip(h.outcome)
+  if (h.lifecycle === 'TP1_LOCKED') return { label: 'TP1 SECURED', color: 'var(--bull)' }
+  if (h.lifecycle === 'ACTIVE') return { label: 'LIVE', color: h.direction === 'LONG' ? 'var(--bull)' : 'var(--bear)' }
+  if (h.lifecycle === 'UNFILLED') return { label: 'WAITING FILL', color: 'var(--warn)' }
+  return outcomeChip(h.outcome)
 }
 
 function dirBadge(direction?: string | null): { label: string; bg: string; fg: string; border: string } | null {
@@ -65,7 +88,10 @@ function entryAlertViews(history: SignalRunRow[]): { active: EntryAlertView[]; n
   for (const r of history) {
     if (r.status !== 'completed') continue
     if (r.direction !== 'LONG' && r.direction !== 'SHORT') continue
+    if (r.infoOnly) continue // advisory rows are not positions
     if (r.outcome && r.outcome !== 'OPEN') continue
+    // already in the position — entry alerts are moot; only unfilled plans alert
+    if (r.lifecycle === 'ACTIVE' || r.lifecycle === 'TP1_LOCKED') continue
     if (r.entryLow === null || r.entryHigh === null) continue
     if (now - new Date(r.createdAt).getTime() > ALERT_FRESH_MS) continue
     const px = r.outcomePrice
@@ -86,6 +112,94 @@ function entryAlertViews(history: SignalRunRow[]): { active: EntryAlertView[]; n
     else waiting++
   }
   return { active, near, waiting }
+}
+
+const LIVE_STATES = ['UNFILLED', 'ACTIVE', 'TP1_LOCKED']
+
+function lifecycleHeadline(p: SignalRunRow): string {
+  if (p.lifecycle === 'TP1_LOCKED') return 'TP1 SECURED — SL MOVED TO SAFE'
+  if (p.lifecycle === 'UNFILLED') return 'WAITING FOR ENTRY FILL'
+  return 'POSITION LIVE'
+}
+
+/** One live position per symbol — prominent tracking banner above the feed. */
+function LivePositionBanner({ position, onOpen }: { position: SignalRunRow; onOpen: (id: string) => void }) {
+  const p = position
+  const isLong = p.direction === 'LONG'
+  const locked = p.lifecycle === 'TP1_LOCKED'
+  const unfilled = p.lifecycle === 'UNFILLED'
+  const cur = 'USD'
+  const accent = isLong ? 'var(--bull)' : 'var(--bear)'
+  return (
+    <motion.button
+      onClick={() => onOpen(p.id)}
+      suppressHydrationWarning
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, ease: 'easeOut' }}
+      aria-label={`Open live ${p.symbol} ${p.direction} position`}
+      className="w-full text-left rounded-2xl border bg-tv-panel shadow-sm px-4 py-3.5 transition-colors hover:bg-tv-panel2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bull/50"
+      style={{ borderColor: isLong ? 'var(--bull-line)' : 'var(--bear-line)' }}
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="flex items-center gap-2 min-w-0">
+          <span
+            className="h-2 w-2 rounded-full shrink-0 animate-pulse"
+            style={{ background: accent }}
+            aria-hidden="true"
+          />
+          <span className="text-[13.5px] font-bold text-tv-ink tracking-tight">
+            {p.symbol} {p.direction}
+          </span>
+          <span
+            className="px-2 py-0.5 rounded-full text-[10.5px] font-bold"
+            style={{ color: accent, background: isLong ? 'var(--bull-soft)' : 'var(--bear-soft)', border: `1px solid ${isLong ? 'var(--bull-line)' : 'var(--bear-line)'}` }}
+          >
+            {lifecycleHeadline(p)}
+          </span>
+        </span>
+        <span className="text-[11px] font-semibold text-tv-muted shrink-0">Manage →</span>
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[11.5px] tabular-nums text-tv-muted">
+        <span>
+          entry <b className="text-tv-ink font-semibold">{fmtPrice(p.entryLow, cur)} – {fmtPrice(p.entryHigh, cur)}</b>
+        </span>
+        <span>
+          {locked ? (
+            <>
+              SL <s className="opacity-60">{fmtPrice(p.stop, cur)}</s> → <b className="text-warn font-semibold">{fmtPrice(p.stopCurrent ?? p.stop, cur)} (safe)</b>
+            </>
+          ) : (
+            <>
+              SL <b className="text-bear font-semibold">{fmtPrice(p.stopCurrent ?? p.stop, cur)}</b>
+            </>
+          )}
+        </span>
+        <span>
+          TP1 <b className="text-info font-semibold">{fmtPrice(p.target1, cur)}</b>
+          {locked && <span className="text-bull font-bold"> ✓</span>}
+        </span>
+        <span>
+          TP2 <b className="text-info font-semibold">{fmtPrice(p.target2, cur)}</b>
+        </span>
+        {p.outcomePrice != null && (
+          <span>
+            now <b className="text-tv-ink font-semibold">{fmtPrice(p.outcomePrice, cur)}</b>
+          </span>
+        )}
+      </div>
+      {locked && (
+        <p className="mt-1.5 text-[11px] text-warn font-medium">
+          Half banked at TP1 · stop lives at entry from here — worst case is a breakeven exit (≥ +1R blended).
+        </p>
+      )}
+      {unfilled && (
+        <p className="mt-1.5 text-[11px] text-tv-muted">
+          Price has not reached the limit zone yet — the plan expires (frees the slot) after 72h unfilled.
+        </p>
+      )}
+    </motion.button>
+  )
 }
 
 function placeholderRun(sym: string, mkt: 'crypto' | 'stock'): SignalRunDetail {
@@ -113,6 +227,16 @@ function placeholderRun(sym: string, mkt: 'crypto' | 'stock'): SignalRunDetail {
     riskReward: null,
     invalidation: null,
     planNote: null,
+    lifecycle: null,
+    stopCurrent: null,
+    t1HitAt: null,
+    t2HitAt: null,
+    closedAt: null,
+    closeReason: null,
+    exitPrice: null,
+    rMultiple: null,
+    infoOnly: false,
+    advisory: null,
     createdAt: new Date().toISOString(),
     completedAt: null,
     artifacts: null,
@@ -267,6 +391,10 @@ export function SignalDashboard() {
             stopPolling()
             setStarting(false)
             setRun(d.run)
+            // position-management advisory (align / reversal / stand-aside)
+            if ((d.run as SignalRunDetail).advisory) {
+              toast({ title: `${d.run.symbol} position update`, description: (d.run as SignalRunDetail).advisory! })
+            }
             // keep the finished run in the browser-local store (survives reloads)
             localRef.current = upsertLocalRun(detailToRow(d.run as SignalRunDetail))
             setHistory([...localRef.current])
@@ -364,6 +492,9 @@ export function SignalDashboard() {
           // authoritative finished row (mirror mode / legacy in-request desks)
           stopPolling()
           setRun(d.run)
+          if ((d.run as SignalRunDetail).advisory) {
+            toast({ title: `${d.run.symbol} position update`, description: (d.run as SignalRunDetail).advisory! })
+          }
           // persist the finished run locally so it survives reloads / instance swaps
           localRef.current = upsertLocalRun(detailToRow(d.run as SignalRunDetail))
           setHistory([...localRef.current])
@@ -429,6 +560,61 @@ export function SignalDashboard() {
 
   const busy = run?.status === 'running'
   const alerts = useMemo(() => entryAlertViews(history), [history])
+
+  // one live position per symbol — the newest row occupying the slot
+  const livePositions = useMemo(() => {
+    const byKey = new Map<string, SignalRunRow>()
+    for (const r of history) {
+      if (r.status !== 'completed' || r.infoOnly) continue
+      if (r.direction !== 'LONG' && r.direction !== 'SHORT') continue
+      if (!r.lifecycle || !LIVE_STATES.includes(r.lifecycle)) continue
+      const key = `${r.symbol}|${r.market}`
+      const cur = byKey.get(key)
+      if (!cur || new Date(r.createdAt).getTime() > new Date(cur.createdAt).getTime()) byKey.set(key, r)
+    }
+    return [...byKey.values()].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }, [history])
+
+  // lifecycle transition watcher — announce TP1 (stop → safe), stop-outs, T2,
+  // breakeven exits and reversals the moment the server marks them
+  const lifecycleSeenRef = useRef<Map<string, string> | null>(null)
+  useEffect(() => {
+    if (lifecycleSeenRef.current === null) {
+      lifecycleSeenRef.current = new Map(
+        history.filter((r) => r.lifecycle || r.closeReason).map((r) => [r.id, `${r.lifecycle}|${r.closeReason ?? ''}`]),
+      )
+      return
+    }
+    const map = lifecycleSeenRef.current
+    for (const r of history) {
+      const key = `${r.lifecycle}|${r.closeReason ?? ''}`
+      const prev = map.get(r.id)
+      if (prev === undefined) {
+        if (r.lifecycle || r.closeReason) map.set(r.id, key)
+        continue
+      }
+      if (prev === key) continue
+      map.set(r.id, key)
+      const sym = `${r.symbol} ${r.direction}`
+      if (r.closeReason === 'STOP_LOSS') {
+        toast({ title: `${sym} stopped out`, description: 'Position closed at the stop. The slot is free — the desk can signal again.', variant: 'destructive' })
+        fireDesktopNotification(`🛑 ${sym} STOPPED`, 'Closed at the stop — new signals allowed.')
+      } else if (r.closeReason === 'TARGET2') {
+        toast({ title: `${sym} hit T2 — full target`, description: 'Position closed in profit (both halves).' })
+        fireDesktopNotification(`🎯 ${sym} T2 HIT`, 'Full target reached — position closed.')
+      } else if (r.closeReason === 'BREAKEVEN') {
+        toast({ title: `${sym} closed at breakeven`, description: 'TP1 half was banked, the rest exited at entry (stop-to-safe).' })
+        fireDesktopNotification(`⚖️ ${sym} BREAKEVEN EXIT`, 'TP1 half banked, rest out at entry.')
+      } else if (r.closeReason === 'REVERSAL') {
+        toast({ title: `${sym} reversed`, description: 'An opposite-direction signal closed this position.' })
+      } else if (r.closeReason === 'UNFILLED_EXPIRED' || (r.closeReason === 'EXPIRED' && !r.entryFilled)) {
+        toast({ title: `${sym} expired unfilled`, description: 'Price never reached the entry zone in 72h — plan cancelled, slot free.' })
+      } else if (r.lifecycle === 'TP1_LOCKED' && !prev.startsWith('TP1_LOCKED')) {
+        toast({ title: `${sym} hit TP1`, description: 'Half banked — stop moved to entry (safe). Position still running to T2.' })
+        fireDesktopNotification(`🔒 ${sym} TP1 HIT`, 'Half banked — stop moved to entry (safe).')
+      }
+    }
+  }, [history, toast, fireDesktopNotification])
 
   // 🔔 desktop notification the moment price ENTERS a standing signal's zone
   useEffect(() => {
@@ -592,7 +778,7 @@ export function SignalDashboard() {
               {history.length === 0 && <p className="px-3 py-6 text-center text-xs text-tv-muted">No analyses yet — run one above.</p>}
               {history.map((h, i) => {
                 const badge = dirBadge(h.direction)
-                const oc = outcomeChip(h.outcome)
+                const oc = positionChip(h)
                 const selected = run?.id === h.id
                 return (
                   <motion.button
@@ -663,8 +849,16 @@ export function SignalDashboard() {
           <PerformanceStats />
         </div>
 
-        {/* ── right column: entry alerts + run view ── */}
+        {/* ── right column: live positions + entry alerts + run view ── */}
         <div className="space-y-5 order-1 lg:order-2 min-w-0">
+          {livePositions.length > 0 && (
+            <div className="space-y-2" aria-label="Live positions">
+              {livePositions.map((p) => (
+                <LivePositionBanner key={p.id} position={p} onOpen={(id) => void openRun(id)} />
+              ))}
+            </div>
+          )}
+
           {(alerts.active.length > 0 || alerts.near.length > 0 || alerts.waiting > 0) && (
             <div className="space-y-2" aria-label="Entry alerts">
               {alerts.active.slice(0, 3).map(({ run: r }) => {

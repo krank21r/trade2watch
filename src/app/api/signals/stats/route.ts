@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
 import { db, ensureTables } from '@/lib/db'
-import { realizedR } from '@/lib/signals/outcomes'
+import { realizedR, isWinR } from '@/lib/signals/outcomes'
 
 export const dynamic = 'force-dynamic'
 
 const STALE_MS = 6 * 60 * 1000 // zombie sweep, same as the history route
+
+const TERMINAL = new Set(['STOP_HIT', 'TARGET2_HIT', 'BREAKEVEN_EXIT', 'REVERSAL_EXIT', 'TARGET1_HIT'])
 
 interface CompactRun {
   symbol: string
@@ -15,9 +17,12 @@ interface CompactRun {
   entryHigh: number | null
   stop: number | null
   target1: number | null
+  target2: number | null
   outcome: string | null
+  rMultiple: number | null
   entryFilled: boolean | null
   outcomeSource: string | null
+  infoOnly: boolean
   createdAt: Date
 }
 
@@ -31,10 +36,14 @@ interface Group {
   avgWinR: number | null
 }
 
+/** Stored blended R (new rows) with legacy plan-level fallback. */
+const tradeR = (r: CompactRun): number | null =>
+  typeof r.rMultiple === 'number' ? r.rMultiple : realizedR(r)
+
 function group(rs: CompactRun[]): Group {
-  const resolved = rs.filter((r) => r.outcome === 'TARGET1_HIT' || r.outcome === 'TARGET2_HIT' || r.outcome === 'STOP_HIT')
-  const wins = resolved.filter((r) => r.outcome !== 'STOP_HIT')
-  const winR = wins.map(realizedR).filter((v): v is number => v !== null)
+  const resolved = rs.filter((r) => TERMINAL.has(r.outcome ?? ''))
+  const wins = resolved.filter((r) => isWinR(r.outcome, tradeR(r)))
+  const winR = wins.map(tradeR).filter((v): v is number => v !== null)
   const n = resolved.length
   return {
     resolved: n,
@@ -51,7 +60,9 @@ function pct(v: number | null): number | null {
   return v === null ? null : Math.round(v * 1000) / 1000
 }
 
-// GET /api/signals/stats — the desk's honest scoreboard
+// GET /api/signals/stats — the desk's honest scoreboard (managed-trade R:
+// half banked at T1, half at the exit — stop-out −1R, T1→breakeven ≥ +1R,
+// T1→T2 ≥ +2.75R)
 export async function GET() {
   try {
     await ensureTables()
@@ -74,25 +85,31 @@ export async function GET() {
         entryHigh: true,
         stop: true,
         target1: true,
+        target2: true,
         outcome: true,
+        rMultiple: true,
         entryFilled: true,
         outcomeSource: true,
+        infoOnly: true,
         createdAt: true,
       },
     })
 
-    const directional = runs.filter((r) => r.direction === 'LONG' || r.direction === 'SHORT')
-    const standAside = runs.length - directional.length
+    // info-only rows are analyses, not positions — they never enter the scoreboard
+    const directional = runs.filter(
+      (r) => (r.direction === 'LONG' || r.direction === 'SHORT') && !r.infoOnly,
+    )
+    const standAside = runs.filter((r) => r.direction === 'NEUTRAL' && !r.infoOnly).length
 
     const total = group(directional)
-    const winRList = directional
-      .filter((r) => r.outcome === 'TARGET1_HIT' || r.outcome === 'TARGET2_HIT')
-      .map(realizedR)
+    const rList = directional
+      .filter((r) => TERMINAL.has(r.outcome ?? ''))
+      .map(tradeR)
       .filter((v): v is number => v !== null)
     const resolvedCount = total.resolved
     const expectancyR =
-      resolvedCount > 0 && winRList.length > 0
-        ? (winRList.reduce((a, b) => a + b, 0) - total.losses * 1.0) / resolvedCount
+      resolvedCount > 0 && rList.length > 0
+        ? rList.reduce((a, b) => a + b, 0) / resolvedCount
         : null
 
     const pathEvaluated = directional.filter((r) => r.outcomeSource === 'path')

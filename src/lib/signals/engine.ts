@@ -20,6 +20,8 @@ import { db } from '@/lib/db'
 import { getCandles, getTicker, fetchNews, fetchYahooNews, type NewsItem, type Ticker } from '@/lib/market/providers'
 import { buildSnapshot, snapshotToText, type TechnicalSnapshot } from '@/lib/market/snapshot'
 import { llmJson, llmText } from './llm'
+import { findLivePosition, lifecycleLabel } from './position'
+import { reversalR } from './outcomes'
 
 // ─── artifact types (stored as JSON on SignalRun.artifacts) ──────────────────
 
@@ -467,6 +469,122 @@ async function stageDecision(ctx: RunCtx, plan: TradePlan | null): Promise<void>
   })
 }
 
+// ─── position gate: one live position per symbol ─────────────────────────────
+
+/**
+ * Decide what a finished analysis MEANS for the symbol's position slot.
+ *
+ *  · no live position            → a directional signal becomes the live
+ *                                  position (ACTIVE when price is in the zone,
+ *                                  UNFILLED otherwise)
+ *  · live position, SAME side    → the analysis is recorded as info-only:
+ *                                  no new signal, manage the open position
+ *  · live position, OPPOSITE side→ REVERSAL: the live position is closed at
+ *                                  market and the new plan takes the slot
+ *  · live position, stand-aside  → info-only: "position stays on, no change"
+ *
+ * The live position is re-evaluated from the candle path BEFORE gating, so a
+ * stop-out that happened hours ago never blocks a fresh signal.
+ */
+export async function applyPositionGate(runId: string, symbol: string, market: 'crypto' | 'stock', price: number): Promise<void> {
+  try {
+    const run = await db.signalRun.findUnique({ where: { id: runId } })
+    if (!run || run.status !== 'completed') return
+    const isDir = run.direction === 'LONG' || run.direction === 'SHORT'
+
+    const active = await findLivePosition(symbol, market, runId)
+
+    if (!isDir) {
+      if (active) {
+        await db.signalRun.update({
+          where: { id: runId },
+          data: {
+            infoOnly: true,
+            advisory: `Stand-aside verdict — your ${symbol} ${active.direction} position stays on (${lifecycleLabel(active)}). No change to the plan.`,
+          },
+        })
+      }
+      return
+    }
+
+    const zoneFill = run.entryLow !== null && run.entryHigh !== null && price >= run.entryLow && price <= run.entryHigh
+    const adoptPatch = { lifecycle: zoneFill ? 'ACTIVE' : 'UNFILLED', stopCurrent: run.stop }
+
+    if (!active) {
+      await db.signalRun.update({ where: { id: runId }, data: adoptPatch })
+      return
+    }
+
+    if (active.direction === run.direction) {
+      await db.signalRun.update({
+        where: { id: runId },
+        data: {
+          infoOnly: true,
+          advisory: `Fresh ${run.direction} read aligns with your live ${symbol} ${run.direction} (${lifecycleLabel(active)}). No new signal — manage the open position: stop ${money(active.stopCurrent ?? active.stop ?? price, 'USD')}.`,
+        },
+      })
+      return
+    }
+
+    // opposite side — the reversal rule
+    const wasFilled =
+      active.entryFilled === true || (active.lifecycle !== null && active.lifecycle !== 'UNFILLED') || active.t1HitAt !== null
+    if (wasFilled) {
+      const r = reversalR(
+        {
+          direction: active.direction,
+          entryLow: active.entryLow,
+          entryHigh: active.entryHigh,
+          stop: active.stop,
+          target1: active.target1,
+          t1Hit: active.t1HitAt !== null,
+        },
+        price,
+      )
+      await db.signalRun.update({
+        where: { id: active.id },
+        data: {
+          lifecycle: 'CLOSED',
+          closeReason: 'REVERSAL',
+          closedAt: new Date(),
+          exitPrice: price,
+          rMultiple: r,
+          outcome: 'REVERSAL_EXIT',
+          outcomePrice: price,
+          outcomeAt: new Date(),
+          outcomeSource: 'path',
+          outcomeCheckedAt: new Date(),
+          advisory: `Reversed — a fresh ${run.direction} signal closed this ${active.direction} at ${money(price, 'USD')}.`,
+        },
+      })
+    } else {
+      // an unfilled plan that gets reversed was never a trade — expire it
+      await db.signalRun.update({
+        where: { id: active.id },
+        data: {
+          lifecycle: 'CLOSED',
+          closeReason: 'REVERSAL',
+          closedAt: new Date(),
+          outcome: 'EXPIRED',
+          outcomePrice: price,
+          outcomeSource: 'path',
+          outcomeCheckedAt: new Date(),
+        },
+      })
+    }
+    await db.signalRun.update({
+      where: { id: runId },
+      data: {
+        ...adoptPatch,
+        advisory: `REVERSAL — close your ${symbol} ${active.direction} (was ${lifecycleLabel(active)}) at market ${money(price, 'USD')}, then flip ${run.direction} with the plan below (stop ${money(run.stop ?? price, 'USD')}).`,
+      },
+    })
+  } catch (e) {
+    // the gate must never fail the run — worst case the row stays unlabeled
+    console.error('[signal-engine] position gate failed:', e)
+  }
+}
+
 // ─── orchestrator ────────────────────────────────────────────────────────────
 
 export async function runSignalPipeline(runId: string, symbol: string, market: 'crypto' | 'stock'): Promise<void> {
@@ -513,6 +631,10 @@ export async function runSignalPipeline(runId: string, symbol: string, market: '
 
     // stage 6 — final decision
     await stageDecision(ctx, plan)
+
+    // position gate — one live position per symbol (same side = info-only,
+    // opposite side = reversal close, stand-aside = position stays on)
+    await applyPositionGate(runId, symbol, market, ctx.ticker?.price ?? ctx.snapshot?.price ?? 0)
 
     // persist artifacts
     await db.signalRun.update({ where: { id: runId }, data: { artifacts: JSON.parse(JSON.stringify(ctx.artifacts)) } })

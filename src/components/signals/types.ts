@@ -82,9 +82,20 @@ export interface SignalRunRow {
   invalidation: string | null
   planNote: string | null
   source?: string | null // 'auto' (scheduled desk) | 'manual' (user click)
-  outcome?: string | null // OPEN | TARGET1_HIT | TARGET2_HIT | STOP_HIT | INVALIDATED
+  outcome?: string | null // OPEN | TARGET2_HIT | STOP_HIT | BREAKEVEN_EXIT | REVERSAL_EXIT | EXPIRED (legacy TARGET1_HIT)
   outcomePrice?: number | null // price at the last outcome check
   outcomeCheckedAt?: string | null // when the outcome was last evaluated
+  // position lifecycle — ONE live position per symbol
+  lifecycle?: string | null // UNFILLED | ACTIVE | TP1_LOCKED | CLOSED (null = informational)
+  stopCurrent?: number | null // effective stop (entry mid after T1)
+  t1HitAt?: string | null // TP1 touch time (stop moved to safe)
+  t2HitAt?: string | null
+  closedAt?: string | null
+  closeReason?: string | null // STOP_LOSS | BREAKEVEN | TARGET2 | REVERSAL | UNFILLED_EXPIRED | EXPIRED
+  exitPrice?: number | null
+  rMultiple?: number | null // blended realized R (half at T1 + half at exit)
+  infoOnly?: boolean | null // analysis recorded, live position kept — no new signal
+  advisory?: string | null // position-management instruction for the trader
   createdAt: string
   completedAt: string | null
 }
