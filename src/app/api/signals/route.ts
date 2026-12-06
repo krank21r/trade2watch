@@ -238,10 +238,11 @@ export async function GET(req: NextRequest) {
     })
 
     const limit = Math.min(50, Math.max(1, Number(req.nextUrl.searchParams.get('limit') ?? 20)))
-    // always evaluate a 50-deep window so open positions never age out of tracking
+    // always evaluate a 500-deep window (matching the scoreboard) so open
+    // positions and legacy rows converge even after they age out of the feed
     const runs: EvalRun[] = await db.signalRun.findMany({
       orderBy: { createdAt: 'desc' },
-      take: 50,
+      take: 500,
       select: {
         id: true,
         symbol: true,
