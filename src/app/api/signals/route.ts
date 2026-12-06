@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db, ensureTables } from '@/lib/db'
-import { getTicker } from '@/lib/market/providers'
+import { getTicker, getCandles } from '@/lib/market/providers'
+import { evalPathOutcome } from '@/lib/signals/outcomes'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,15 +10,23 @@ const MAX_EVALUATIONS = 6 // per request, to stay polite with data vendors
 const STALE_MS = 6 * 60 * 1000 // a run stuck >6min is considered dead (same as run/[id] poll)
 
 /**
- * Lazy outcome evaluation: for completed directional signals, compare the
- * current price against T1 / stop. TARGET1 wins if it was hit first in our
- * optimistic reading — refined over time as price evolves.
+ * Lazy path-based outcome evaluation.
+ *
+ * Two candidate classes per request:
+ *  1. LEGACY BACKFILL — runs resolved by the old current-price spot marker
+ *     (outcomeSource null). They are re-judged once from the real candle path,
+ *     which corrects the optimistic freeze bias of the old system.
+ *  2. STALE OPEN — path-tracked runs still OPEN whose check is >15 min old.
+ *
+ * Budget-capped per request (the browser notifier polls every 60s, so the
+ * whole backfill converges within minutes of normal browsing).
  */
 async function evaluateOutcomes(
   runs: Array<{
     id: string
     symbol: string
     market: string
+    timeframe: string | null
     direction: string | null
     status: string
     entryLow: number | null
@@ -26,34 +35,83 @@ async function evaluateOutcomes(
     target1: number | null
     outcome: string | null
     outcomeCheckedAt: Date | null
+    outcomeSource: string | null
+    completedAt: Date | null
+    createdAt: Date
   }>,
 ) {
+  const now = Date.now()
   let budget = MAX_EVALUATIONS
-  for (const r of runs) {
-    if (budget <= 0) break
-    if (r.status !== 'completed' || !r.direction || r.direction === 'NEUTRAL') continue
-    if (r.entryLow === null || r.stop === null || r.target1 === null) continue
-    if (r.outcome && r.outcome !== 'OPEN') continue // final outcomes stay settled
-    if (r.outcomeCheckedAt && Date.now() - r.outcomeCheckedAt.getTime() < OUTCOME_REFRESH_MS) continue
 
+  const isDirectional = (r: (typeof runs)[number]) =>
+    r.status === 'completed' &&
+    (r.direction === 'LONG' || r.direction === 'SHORT') &&
+    r.entryLow !== null &&
+    r.entryHigh !== null &&
+    r.stop !== null &&
+    r.target1 !== null
+
+  // legacy rows first (oldest first — they distort the scoreboard the longest),
+  // then stale OPEN rows
+  const legacy = runs
+    .filter((r) => isDirectional(r) && r.outcomeSource === null)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+  const staleOpen = runs.filter(
+    (r) =>
+      isDirectional(r) &&
+      r.outcomeSource === 'path' &&
+      (!r.outcome || r.outcome === 'OPEN') &&
+      (!r.outcomeCheckedAt || now - r.outcomeCheckedAt.getTime() > OUTCOME_REFRESH_MS),
+  )
+
+  for (const r of [...legacy, ...staleOpen]) {
+    if (budget <= 0) break
     budget--
     try {
-      const t = await getTicker(r.symbol, r.market === 'stock' ? 'stock' : 'crypto')
-      const px = t.price
-      let outcome = 'OPEN'
-      if (r.direction === 'LONG') {
-        if (px <= r.stop) outcome = 'STOP_HIT'
-        else if (px >= r.target1) outcome = 'TARGET1_HIT'
-      } else {
-        if (px >= r.stop) outcome = 'STOP_HIT'
-        else if (px <= r.target1) outcome = 'TARGET1_HIT'
+      const timeframe = r.timeframe || (r.market === 'crypto' ? '4h' : '1d')
+      const candles = await getCandles(r.symbol, r.market === 'stock' ? 'stock' : 'crypto', timeframe)
+      const res = evalPathOutcome(
+        {
+          direction: r.direction,
+          entryLow: r.entryLow,
+          entryHigh: r.entryHigh,
+          stop: r.stop,
+          target1: r.target1,
+          createdAt: r.createdAt,
+          completedAt: r.completedAt,
+        },
+        candles,
+        now,
+      )
+
+      let outcomePrice = res.outcomePrice
+      if (res.outcome === 'OPEN') {
+        // OPEN rows carry the live quote so entry-zone alert distances stay fresh
+        try {
+          const t = await getTicker(r.symbol, r.market === 'stock' ? 'stock' : 'crypto')
+          outcomePrice = t.price
+        } catch {
+          /* keep the last candle close as fallback */
+        }
       }
+
       await db.signalRun.update({
         where: { id: r.id },
-        data: { outcome, outcomeCheckedAt: new Date(), outcomePrice: px },
+        data: {
+          outcome: res.outcome,
+          outcomePrice,
+          outcomeAt: res.outcomeAt,
+          entryFilled: res.entryFilled,
+          outcomeSource: 'path',
+          outcomeCheckedAt: new Date(),
+        },
       })
-      r.outcome = outcome
+      r.outcome = res.outcome
+      r.outcomePrice = outcomePrice
       r.outcomeCheckedAt = new Date()
+      r.outcomeAt = res.outcomeAt
+      r.entryFilled = res.entryFilled
+      r.outcomeSource = 'path'
     } catch {
       // vendor unavailable — leave outcome as-is, retry next read
     }
@@ -95,10 +153,14 @@ export async function GET(req: NextRequest) {
         target2: true,
         riskReward: true,
         regime: true,
+        timeframe: true,
         source: true,
         outcome: true,
         outcomeCheckedAt: true,
         outcomePrice: true,
+        outcomeAt: true,
+        entryFilled: true,
+        outcomeSource: true,
         createdAt: true,
         completedAt: true,
         error: true,

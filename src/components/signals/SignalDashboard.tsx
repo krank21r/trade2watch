@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import { SignalCard } from './SignalCard'
 import { PipelinePanel } from './PipelinePanel'
 import { ReportsPanel } from './ReportsPanel'
+import { PerformanceStats } from './PerformanceStats'
 import { fmtPrice, type SignalRunDetail, type SignalRunRow } from './types'
 import { detailToRow, loadLocalRuns, persistRuns, saveRunsMerged, upsertLocalRun } from '@/lib/signals/run-store'
 import { useToast } from '@/hooks/use-toast'
@@ -28,6 +29,8 @@ function outcomeChip(outcome?: string | null): { label: string; color: string } 
       return { label: 'T2 hit', color: 'var(--bull)' }
     case 'STOP_HIT':
       return { label: 'Stopped', color: 'var(--bear)' }
+    case 'EXPIRED':
+      return { label: 'Expired', color: 'var(--tv-muted2)' }
     case 'INVALIDATED':
       return { label: 'Invalidated', color: 'var(--warn)' }
     default:
@@ -152,18 +155,16 @@ export function SignalDashboard() {
     }
   }, [])
 
-  // Client-side outcome evaluation: production /tmp SQLite is per-instance, so
-  // the server's evaluator cannot see runs stored on other instances. Refresh
-  // outcomes (OPEN / T1 hit / stopped) locally from a lightweight price quote.
+  // Live-price refresh for OPEN runs — keeps the entry-zone alert distances
+  // fresh between server polls. Outcome MARKING happens only on the server
+  // (path-based candle replay in /api/signals — the honest scoreboard); the
+  // browser never labels a run win/loss anymore.
   const evalLocalOutcomes = useCallback(async () => {
     const now = Date.now()
     const stale = localRef.current.filter(
       (r) =>
         r.status === 'completed' &&
         (r.direction === 'LONG' || r.direction === 'SHORT') &&
-        r.entryLow !== null &&
-        r.stop !== null &&
-        r.target1 !== null &&
         (!r.outcome || r.outcome === 'OPEN') &&
         (!r.outcomeCheckedAt || now - new Date(r.outcomeCheckedAt).getTime() > OUTCOME_REFRESH_MS),
     )
@@ -190,16 +191,6 @@ export function SignalDashboard() {
           if (row.symbol !== r.symbol || row.market !== r.market) continue
           if (row.status !== 'completed' || !row.direction || row.direction === 'NEUTRAL') continue
           if (row.outcome && row.outcome !== 'OPEN') continue
-          if (row.entryLow === null || row.stop === null || row.target1 === null) continue
-          let outcome = 'OPEN'
-          if (row.direction === 'LONG') {
-            if (d.price <= row.stop) outcome = 'STOP_HIT'
-            else if (d.price >= row.target1) outcome = 'TARGET1_HIT'
-          } else {
-            if (d.price >= row.stop) outcome = 'STOP_HIT'
-            else if (d.price <= row.target1) outcome = 'TARGET1_HIT'
-          }
-          row.outcome = outcome
           row.outcomePrice = d.price
           row.outcomeCheckedAt = checkedAt
           changed = true
@@ -667,6 +658,9 @@ export function SignalDashboard() {
               })}
             </div>
           </motion.div>
+
+          {/* honest scoreboard — candle-path outcomes, per symbol / confidence / regime */}
+          <PerformanceStats />
         </div>
 
         {/* ── right column: entry alerts + run view ── */}

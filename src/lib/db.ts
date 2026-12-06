@@ -14,15 +14,12 @@ export const db =
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db
 
 // ─── Serverless bootstrap (Vercel) ──────────────────────────────────────────
-// On Vercel the SQLite file lives in the ephemeral /tmp filesystem, so every
-// cold start begins with an empty database (no tables). When DATABASE_URL
-// points into /tmp, lazily create the schema once per instance so the
-// signals API works without a manual migration step. Local dev (file:./db/…)
-// is untouched — the bootstrap only activates for /tmp paths.
-const DDL = [
-  // column added later than the table — keep old databases working
-  `ALTER TABLE "SignalRun" ADD COLUMN "source" TEXT`,
-  `CREATE TABLE IF NOT EXISTS "SignalRun" (
+// Two deployment shapes need a lazy schema check:
+//  • /tmp SQLite (ephemeral serverless disk) — every cold start begins empty
+//  • hosted Postgres (Neon) — the table exists but columns added in later
+//    releases must be added on first request (no deploy-time migration step)
+// Local dev (file:./db/…) is untouched — `prisma db push` owns that schema.
+const BASE_COLUMNS_SQLITE = `
     "id" TEXT NOT NULL PRIMARY KEY,
     "symbol" TEXT NOT NULL,
     "market" TEXT NOT NULL,
@@ -51,23 +48,48 @@ const DDL = [
     "outcome" TEXT,
     "outcomeCheckedAt" DATETIME,
     "outcomePrice" REAL,
+    "outcomeAt" DATETIME,
+    "entryFilled" BOOLEAN,
+    "outcomeSource" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "completedAt" DATETIME
-  )`,
-  `CREATE INDEX IF NOT EXISTS "SignalRun_symbol_createdAt_idx" ON "SignalRun"("symbol", "createdAt")`,
-  `CREATE INDEX IF NOT EXISTS "SignalRun_status_idx" ON "SignalRun"("status")`,
-  `CREATE INDEX IF NOT EXISTS "SignalRun_createdAt_idx" ON "SignalRun"("createdAt")`,
-]
+`
+
+const BASE_COLUMNS_PG = BASE_COLUMNS_SQLITE.replace(/DATETIME/g, 'TIMESTAMP(3)').replace(/REAL/g, 'DOUBLE PRECISION')
+
+function ddlFor(url: string): string[] {
+  const isPg = url.startsWith('postgres')
+  const createTable = isPg
+    ? `CREATE TABLE IF NOT EXISTS "SignalRun" (${BASE_COLUMNS_PG})`
+    : `CREATE TABLE IF NOT EXISTS "SignalRun" (${BASE_COLUMNS_SQLITE})`
+  // columns added in later releases — keep pre-existing databases working
+  // (SQLite has no ADD COLUMN IF NOT EXISTS; duplicates are caught + ignored)
+  const addedColumns = [
+    `ALTER TABLE "SignalRun" ADD COLUMN "source" TEXT`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "outcomeAt" ${isPg ? 'TIMESTAMP(3)' : 'DATETIME'}`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "entryFilled" BOOLEAN`,
+    `ALTER TABLE "SignalRun" ADD COLUMN "outcomeSource" TEXT`,
+  ]
+  return [
+    createTable,
+    ...addedColumns,
+    `CREATE INDEX IF NOT EXISTS "SignalRun_symbol_createdAt_idx" ON "SignalRun"("symbol", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "SignalRun_status_idx" ON "SignalRun"("status")`,
+    `CREATE INDEX IF NOT EXISTS "SignalRun_createdAt_idx" ON "SignalRun"("createdAt")`,
+  ]
+}
 
 export function ensureTables(): Promise<void> {
   const url = process.env.DATABASE_URL ?? ''
-  if (!url.startsWith('file:/tmp')) return Promise.resolve()
+  const needsBootstrap = url.startsWith('file:/tmp') || url.startsWith('postgres')
+  if (!needsBootstrap) return Promise.resolve()
   globalForPrisma.__t2wTablesReady ??= (async () => {
-    for (const stmt of DDL) {
+    for (const stmt of ddlFor(url)) {
       try {
         await db.$executeRawUnsafe(stmt)
       } catch {
-        // concurrent cold start may have created it first — safe to ignore
+        // concurrent cold start may have created it first, or the column
+        // already exists — safe to ignore
       }
     }
   })()

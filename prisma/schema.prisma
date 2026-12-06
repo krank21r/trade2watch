@@ -43,10 +43,13 @@ model SignalRun {
   // full agent artifacts (analyst reports, debates, risk, verdict)
   artifacts Json?
 
-  // outcome tracking
-  outcome          String?   // OPEN | TARGET1_HIT | TARGET2_HIT | STOP_HIT | INVALIDATED
+  // outcome tracking — path-based (candle first-touch) since 2026-12
+  outcome          String?   // OPEN | TARGET1_HIT | TARGET2_HIT | STOP_HIT | EXPIRED | INVALIDATED
   outcomeCheckedAt DateTime?
-  outcomePrice     Float?
+  outcomePrice     Float?    // touched level (terminal) or last seen price (OPEN)
+  outcomeAt        DateTime? // candle time of the first T1/stop touch
+  entryFilled      Boolean?  // did price trade into the entry zone after the signal?
+  outcomeSource    String?   // 'path' (candle first-touch) | 'spot' (legacy current-price mark)
 
   createdAt   DateTime  @default(now())
   completedAt DateTime?
