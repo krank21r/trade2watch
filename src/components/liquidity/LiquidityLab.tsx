@@ -9,10 +9,11 @@
  * swing-level liquidity pools and estimated liquidation zones. One "Run
  * analysis" press hits GET /api/liquidity/analyze?symbol= and the whole
  * report comes back as one LiquidityReport (src/lib/liquidity/types.ts) —
- * each stage renders independently, auto-refreshes every 60s once loaded.
- * Timeframe is LOCKED to 4H (one timeframe, one signal) and every entry
- * must clear the accuracy gates: structure+flow alignment, discount/premium
- * location, R:R ≥ 2.0 and confidence ≥ 70.
+ * each stage renders independently. Nothing runs on a timer: analysis is
+ * strictly manual (a press here, a symbol switch, or a Live Signals board
+ * scan). Timeframe is LOCKED to 4H (one timeframe, one signal) and every
+ * entry must clear the accuracy gates: structure+flow alignment,
+ * discount/premium location, R:R ≥ 2.0 and confidence ≥ 70.
  * Research tool — not financial advice.
  */
 
@@ -49,7 +50,6 @@ import type {
 
 /** single-timeframe policy — one timeframe, one signal. Locked, not user-selectable. */
 const TF: LiqTimeframe = '4h'
-const REFRESH_MS = 60_000
 const MAX_LADDER = 6
 const SYMBOL_RE = /^[A-Z0-9]{2,12}$/
 
@@ -206,13 +206,8 @@ export default function LiquidityLab({ initialSymbol }: { initialSymbol?: string
     if (reportRef.current) void run(symRef.current)
   }, [run, symbol])
 
-  // auto-refresh every 60s — only when a report is already loaded and idle
-  useEffect(() => {
-    const iv = setInterval(() => {
-      if (reportRef.current && !busyRef.current) void run(symRef.current)
-    }, REFRESH_MS)
-    return () => clearInterval(iv)
-  }, [run])
+  // manual-only: no timer re-runs the analysis — signals land on the board
+  // exactly when the user runs them (press, symbol switch, or board scan)
 
   const addCustom = () => {
     const v = custom.trim().toUpperCase()
@@ -320,7 +315,7 @@ export default function LiquidityLab({ initialSymbol }: { initialSymbol?: string
                   </span>
                 )}
               </div>
-              <div className="text-[10px] text-tv-muted2">auto every 60s</div>
+              <div className="text-[10px] text-tv-muted2">manual — signals appear only when you run analysis</div>
             </div>
           </div>
         </div>

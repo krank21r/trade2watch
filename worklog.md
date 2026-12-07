@@ -1311,3 +1311,17 @@ Work Log:
 
 Stage Summary:
 - LIVE on https://trade2watch.vercel.app: the Live Signals board — every Liquidity Lab analysis (manual press, 60s Lab auto-refresh, board scan) lands on the per-symbol live feed, setups first by confidence, standing-aside symbols below. Token lives only in ~/.git-credentials (never committed).
+
+---
+Task ID: 62
+Agent: main (Z.ai Code)
+Task: Manual-only signals — remove every automatic analysis run (user request: "provide signals only if I run manually").
+
+Work Log:
+- Auto-run inventory sweep: (a) LiquidityLab 60s auto-refresh re-ran the full 5-stage pipeline and upserted the board row; (b) LiveSignals auto-scanned the whole watchlist on first visit when the board was empty (this is what fired "Scanning BTC (1/6)" by itself in production); (c) vercel.json currently has NO cron (dead reference in old notes only); (d) use-signal-notifier (60s) + EntryDecisions (60s) + board 30s poll are READ-ONLY (GET /api/signals + /api/entry-decision + GET /api/liquidity/signals — verified decide.ts persists nothing); (e) AI Signals POST /api/signals/run fires only from the button/Enter key; (f) AI lifecycle evaluation on GET /api/signals is bookkeeping of existing runs, not new signals.
+- Changes: LiquidityLab.tsx — deleted the 60s auto-refresh interval + REFRESH_MS, chip now "manual — signals appear only when you run analysis"; kept user-initiated runs (Run analysis press, symbol switch, initialSymbol handoff from a board card). LiveSignals.tsx — deleted the auto-scan-on-empty effect + autoScanned ref; 30s poll kept but documented READ-ONLY ("board refreshes every 30s — never runs analysis on its own"); header + empty state now say rows appear only when YOU run analysis; file comment updated. AI Signals untouched (already manual-only).
+- Verify (local, agent-browser + dev.log forensics): 70s window with Lab open → 0 analyze calls (old timer dead; only 3x entry-decision + 7x signals read polls). Manual "Run analysis" → exactly 1 analyze call (328ms), report rendered, row landed on board ("live 17s ago"). Board opens idle, no Scanning state. Lint clean.
+- Deployed: pushed to origin main; Vercel auto-deploy; production verified (board opens idle, manual scan button still works, no auto-scan).
+
+Stage Summary:
+- Signals are now strictly manual: nothing runs the Liquidity Lab pipeline on a timer anywhere in the app. The board displays whatever the user chose to run, refreshed read-only every 30s.

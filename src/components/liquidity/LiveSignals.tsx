@@ -3,12 +3,14 @@
 /**
  * Live Signals — the Liquidity Lab's accuracy-gated 4H setups, board-wide.
  *
- * Every Lab analysis run (a manual press, the Lab's 60s auto-refresh, or the
- * watchlist scan below) upserts one row per symbol server-side and lands here
- * automatically (GET /api/liquidity/signals). Tradeable LONG / SHORT setups
- * show first with the full plan — entry zone, stop, targets, trigger and the
- * evidence chain — followed by the symbols standing aside. "Scan watchlist"
- * runs the 5-stage pipeline across every symbol sequentially (polite to the
+ * Every MANUAL Lab analysis run (a "Run analysis" press, a symbol switch in
+ * the Lab, or the watchlist scan below) upserts one row per symbol
+ * server-side and lands here automatically (GET /api/liquidity/signals).
+ * Nothing here runs the pipeline on its own — the board only re-reads
+ * persisted rows every 30s. Tradeable LONG / SHORT setups show first with
+ * the full plan — entry zone, stop, targets, trigger and the evidence
+ * chain — followed by the symbols standing aside. "Scan watchlist" runs
+ * the 5-stage pipeline across every symbol sequentially (polite to the
  * vendors) and the board refills as each result lands.
  * Research tool — not financial advice.
  */
@@ -101,7 +103,6 @@ export default function LiveSignals({ onSelectSymbol }: { onSelectSymbol?: (symb
   const [scan, setScan] = useState<{ current: string; done: number; total: number; ok: number; failed: number } | null>(null)
   const stopScanRef = useRef(false)
   const mounted = useRef(true)
-  const autoScanned = useRef(false)
 
   const scanning = scan !== null
   const tradeable = useMemo(() => signals.filter((s) => s.direction !== 'NO_TRADE'), [signals])
@@ -169,7 +170,8 @@ export default function LiveSignals({ onSelectSymbol }: { onSelectSymbol?: (symb
     }
   }, [load])
 
-  // board poll — 30s, quiet while hidden or stopping (the scan reloads progressively)
+  // board poll — 30s, read-only refresh of PERSISTED rows (never runs the
+  // pipeline); quiet while hidden or stopping (the scan reloads progressively)
   useEffect(() => {
     const iv = setInterval(() => {
       if (stopScanRef.current || document.hidden) return
@@ -178,13 +180,6 @@ export default function LiveSignals({ onSelectSymbol }: { onSelectSymbol?: (symb
     return () => clearInterval(iv)
   }, [load])
 
-  // first visit on an empty board → auto-scan the watchlist so the page is never blank
-  useEffect(() => {
-    if (autoScanned.current || !loaded || loading || scanning || signals.length > 0 || scanList.length === 0) return
-    autoScanned.current = true
-    void runScan(scanList)
-  }, [loaded, loading, scanning, signals.length, scanList, runScan])
-
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
       {/* ── page header + actions ───────────────────────────────────────────── */}
@@ -192,8 +187,9 @@ export default function LiveSignals({ onSelectSymbol }: { onSelectSymbol?: (symb
         <div className="min-w-0">
           <h1 className="text-lg font-semibold tracking-tight text-tv-ink">Live Signals</h1>
           <p className="text-[11.5px] text-tv-muted">
-            The Liquidity Lab&apos;s accuracy-gated 4H setups across the watchlist — every analysis run lands here
-            automatically. Tradeable LONG / SHORT plans first, symbols standing aside below.
+            The Liquidity Lab&apos;s accuracy-gated 4H setups across the watchlist — every analysis YOU run lands
+            here. Nothing runs on its own: press Scan watchlist below, or run a symbol in the Lab. Tradeable LONG /
+            SHORT plans first, symbols standing aside below.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -227,7 +223,7 @@ export default function LiveSignals({ onSelectSymbol }: { onSelectSymbol?: (symb
                 </span>
               )}
             </div>
-            <div className="text-[10px] text-tv-muted2">auto every 30s</div>
+            <div className="text-[10px] text-tv-muted2">board refreshes every 30s — never runs analysis on its own</div>
           </div>
         </div>
       </div>
@@ -274,8 +270,9 @@ export default function LiveSignals({ onSelectSymbol }: { onSelectSymbol?: (symb
       {/* ── empty state ─────────────────────────────────────────────────────── */}
       {loaded && !loading && signals.length === 0 && !scanning && (
         <div className="rounded-xl border border-dashed border-tv-line bg-tv-panel2/40 px-3 py-6 text-center text-[11.5px] text-tv-muted">
-          No live signals yet — every Liquidity Lab analysis lands here automatically. Press{' '}
-          <span className="font-bold text-tv-ink">Scan watchlist</span> to run the full board now.
+          No live signals yet — rows appear only when you run an analysis. Press{' '}
+          <span className="font-bold text-tv-ink">Scan watchlist</span> to run the full board now, or run a symbol in
+          the Liquidity Lab.
         </div>
       )}
 
