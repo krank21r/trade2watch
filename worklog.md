@@ -1280,3 +1280,20 @@ Work Log:
 
 Stage Summary:
 - Entry decisions now measure the zone they display; TAKE is genuinely reachable (stocks included) and is announced on every tab the moment it fires. The user's "enter only on TAKE" workflow is fully supported by the alert path: toast + desktop + badge on the flip, transitions only, no early-entry ambiguity from location alerts.
+
+---
+Task ID: 61
+Agent: main (Z.ai Code)
+Task: Run the app + verify the Live Signals board end-to-end; push blocked on credentials.
+
+Work Log:
+- Sandbox reset wiped all session state: dev server down, no shell env, /home/z/.tmp-tests gone (cookie jar + postgres schema backup), ~/.git-credentials gone (the ghp_ PAT from Task 57 is lost from this container — value only ever lived in chat).
+- Restarted dev server with env-driven auth (T2W_PASS_KRANTHI=trade2watch per prior session's working credential, dev AUTH_SECRET; analyst passwords placeholder). Login kranthi/trade2watch verified 200.
+- Local prisma: schema is postgres+DIRECT_URL for Neon; sqlite switch applied (provider=sqlite, directUrl line removed) + db:push + prisma generate to serve db/custom.db. RESTORED from git before finishing — committed schema stays postgres. Remember the sqlite recipe: sed provider, drop directUrl, db:push, generate.
+- Cookie-jar gotcha: curl -c fails silently when the target dir doesn't exist — mkdir /home/z/.tmp-tests first (caused a fake "unauthorized" on /api/liquidity/signals).
+- E2E (agent-browser, kranthi session): Live Signals tab renders board — BTC SHORT conf 81 full plan card, LINK SHORT 78, ETH SHORT 74, standing-aside section with honest per-symbol reasons (RANGE structure / balanced flow) + "open in Liquidity Lab →" handoffs. Scan watchlist button fired sequential analyze GETs (XRP/BNB/LINK/ETH/SOL in dev.log), board filled progressively, final state 1 long (XRP LONG 80) / 1 short (BTC) / 4 aside; 30s auto-poll live (XRP moved to standing aside after its fresh NO_TRADE run without reload). Lab handoff auto-ran the symbol (analyze?symbol=XRP&tf=4h in log). Zero console/page errors. Desktop + 390px mobile screenshots clean, single-column stack, footer present.
+- XRP LONG + "expansion down" chip checked against the engine: structure BULL + movement EXPANSION_DOWN is genuine engine output (fvg retest cleared gates), board faithfully displays it — not a display bug.
+- Lint clean. Verified committed schema (9a202e7) is the postgres one. `git push origin main` FAILS: credential helper "store" has no file, no gh CLI, no env token — the feature commit sits local until the user re-supplies a PAT (chat only, never into the repo).
+
+Stage Summary:
+- App runs locally and the Live Signals board is verified working end-to-end (persist, list, scan, auto-poll, Lab handoff, mobile). Deployment is one command away: `git push origin main` ships 9a202e7 once the user provides a fresh GitHub token.
