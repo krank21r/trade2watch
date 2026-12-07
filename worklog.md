@@ -1325,3 +1325,20 @@ Work Log:
 
 Stage Summary:
 - Signals are now strictly manual: nothing runs the Liquidity Lab pipeline on a timer anywhere in the app. The board displays whatever the user chose to run, refreshed read-only every 30s.
+
+---
+Task ID: 63
+Agent: main (Z.ai Code)
+Task: Publish the app to ZCode Sites — the user's UI publish failed; diagnose, deploy, and fix a cloud-only Prisma crash.
+
+Work Log:
+- User's UI publish (m1tu79u35gf1-d.space-z.ai) died before creating anything (zcode-site list = empty) — the link is unrecoverable; deployed a proper stage instead → https://trade2watch-kuh6.zai-ai.site (siteId 2129829909347074048).
+- Stage recipe (reproducible): sqlite schema (provider swap + drop directUrl) → prisma generate → next build (output: standalone) → copy .next/standalone + static + public + db/blank.db (fresh empty schema via db:push on a temp file) + start.sh; start.sh seeds $DATA_DIR/t2w.db, exports AUTH_SECRET + T2W_PASS_* (login password is IN the package — disclosed to user), forces HOSTNAME=0.0.0.0 (bash's own HOSTNAME var must never leak — cost one START_FAILED), respects $PORT (check harness probes 13000). Pack contract rejects .env — Next copies .env into standalone; rm from stage on every rebuild.
+- CLOUD-ONLY 500 (instant, plain-text "Internal Server Error", x-fc-request-id): every route importing @/lib/db died; routes without db (login, market/price, no-auth 401 paths) worked. Built /api/health (lazy probes only — it must answer even when everything else fails) which pinpointed it: "Failed to load external module @prisma/client-<hash>: Cannot find module '@prisma/client/runtime/library.js'".
+- ROOT CAUSE: Turbopack standalone symlinks .next/node_modules/@prisma/client-<hash> → node_modules/@prisma/client. The ZCode packer (stage.mjs listStage) dedupes directories by realpath: the symlink path is walked FIRST (sort order .next < node_modules) and claims the realpath, so node_modules/@prisma/client ships EMPTY in the tar. Locally every test passed (real dev node_modules + stage real dir both resolvable) — cloud had neither → module-load crash. Verified by unpacking the packed tar: 0 entries under node_modules/@prisma.
+- FIX: .zcode-site/fix-symlinks.sh — replace the symlink with a real 2-file shim (default.js + package.json). Tar re-packed: 60 entries under node_modules/@prisma, runtime/library.js shipped (202KB). Cloud health now prismaImportOk=true; analyze 200 and manual BTC run persisted BTC SHORT conf 78 to the board; browser E2E green (login, tabs, board card, zero errors).
+- Kept for the repo: src/app/api/health (diagnostic endpoint), src/lib/db.ts (PrismaClient construction now captured, not module-fatal — a failing init hands routes a proxy that throws their normal JSON error shape instead of a plain-text 500), eslint ignores += .zcode-site/** + upstream/** (build artifacts in the stage were being linted).
+- Local hygiene: postgres schema restored in git (working tree stays sqlite for dev — NEVER commit schema.prisma from this session state), dev server restarted, lint clean, .zcode-site/ + .zcode-site.json gitignored.
+
+Stage Summary:
+- App is live on https://trade2watch-kuh6.zai-ai.site (login kranthi/trade2watch; password packaged in start.sh — user informed). Manual-only behavior holds there. The packer symlink-dedupe gotcha is documented + scripted (fix-symlinks.sh must run after every stage rebuild).

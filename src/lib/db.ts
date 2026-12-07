@@ -3,13 +3,43 @@ import { PrismaClient } from '@prisma/client'
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
   __t2wTablesReady?: Promise<void> | undefined
+  __t2wPrismaInitError?: string | undefined
+}
+
+function createClient(): PrismaClient {
+  return new PrismaClient({
+    log: process.env.NODE_ENV === 'production' ? [] : ['query'],
+  })
+}
+
+function makeDb(): PrismaClient {
+  try {
+    return createClient()
+  } catch (e) {
+    // Capture the construction failure (engine/schema resolution, env, …) so
+    // /api/health can report it. Do NOT throw here: a module-scope throw kills
+    // every route that imports db with an opaque plain-text 500. Instead hand
+    // back a proxy that raises the original error on first real use — route
+    // handlers turn that into their normal JSON error shape.
+    const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+    globalForPrisma.__t2wPrismaInitError = msg
+    const boom = (): never => {
+      throw new Error(`Prisma client failed to initialize — ${msg}`)
+    }
+    return new Proxy({} as PrismaClient, {
+      get: () => boom(),
+      apply: () => boom(),
+      construct: () => boom(),
+    })
+  }
 }
 
 export const db =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    log: process.env.NODE_ENV === 'production' ? [] : ['query'],
-  })
+  globalForPrisma.prisma ?? makeDb()
+
+export function prismaInitError(): string | undefined {
+  return globalForPrisma.__t2wPrismaInitError
+}
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db
 

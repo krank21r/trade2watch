@@ -54,3 +54,5 @@ server.log
 /skills/
 # tool result dumps (session artifacts, not app code)
 tool-results/
+.zcode-site/
+.zcode-site.json
