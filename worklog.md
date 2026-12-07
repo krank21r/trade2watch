@@ -1297,3 +1297,17 @@ Work Log:
 
 Stage Summary:
 - App runs locally and the Live Signals board is verified working end-to-end (persist, list, scan, auto-poll, Lab handoff, mobile). Deployment is one command away: `git push origin main` ships 9a202e7 once the user provides a fresh GitHub token.
+
+---
+Task ID: 61b
+Agent: main (Z.ai Code)
+Task: Deploy the Live Signals board to production.
+
+Work Log:
+- User supplied a fresh classic PAT (ghp_..., repo scope) in chat. Wired into ~/.git-credentials (chmod 600, outside the repo) — store helper picked it up, `git push origin main` shipped 75c3bfc..bf2212a (9a202e7 Live Signals board + bf2212a worklog).
+- Vercel auto-deploy: commit status API (authenticated — unauthenticated is IP rate-limited) flipped to "success".
+- Production E2E (agent-browser, trade2watch.vercel.app, kranthi session): Live Signals tab present in nav; on first load the board auto-ran an initial watchlist scan against the empty Neon table ("Scanning BTC (1/6)" → BNB 6/6) and filled progressively; final board 0 long / 1 short (BTC SHORT conf 81% full plan, spot 47,662) / 5 standing aside; board timestamp + 30s auto-refresh chip present; zero console/page errors. Footer renders.
+- Production login kranthi/trade2watch works (Vercel env T2W_PASS_KRANTHI intact from the earlier rotation).
+
+Stage Summary:
+- LIVE on https://trade2watch.vercel.app: the Live Signals board — every Liquidity Lab analysis (manual press, 60s Lab auto-refresh, board scan) lands on the per-symbol live feed, setups first by confidence, standing-aside symbols below. Token lives only in ~/.git-credentials (never committed).
